@@ -1,0 +1,28 @@
+{
+  "expo": {
+    "name": "Pulisci Galleria",
+    "slug": "pulisci-galleria",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "ios": {
+      "bundleIdentifier": "com.esempio.pulisciGalleria",
+      "infoPlist": {
+        "NSPhotoLibraryUsageDescription": "L'app analizza le foto sul dispositivo per suggerirti quelle da eliminare. Nessuna foto lascia il telefono."
+      }
+    },
+    "android": {
+      "package": "com.esempio.pulisciGalleria",
+      "permissions": ["READ_MEDIA_IMAGES", "READ_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE"]
+    },
+    "plugins": [
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "L'app analizza le foto sul dispositivo per suggerirti quelle da eliminare. Nessuna foto lascia il telefono.",
+          "savePhotosPermission": "Serve per eliminare le foto che scegli.",
+          "isAccessMediaLocationEnabled": false
+        }
+      ]
+    ]
+  }
+}
