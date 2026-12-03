@@ -5,39 +5,45 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash -o pipefail {0}
     steps:
       - uses: actions/checkout@v5
       - name: Trova la cartella del progetto
-        run: echo "APP_DIR=$(dirname $(find . -name app.json -not -path '*/node_modules/*' | head -1))" >> $GITHUB_ENV
+        run: echo "APP_DIR=$(dirname "$(find . -name app.json -not -path '*/node_modules/*' | head -1)")" >> $GITHUB_ENV
       - uses: actions/setup-node@v5
         with: { node-version: 22 }
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: 17 }
-      - name: Installa dipendenze
+      - name: Installa dipendenze (senza modulo AI)
         working-directory: ${{ env.APP_DIR }}
-        run: npm install 2>&1 | tee /tmp/build.log
-        shell: bash -o pipefail {0}
+        run: |
+          npm install --no-audit --no-fund 2>&1 | tee /tmp/build.log
+          npm uninstall react-native-fast-tflite --no-audit --no-fund 2>&1 | tee -a /tmp/build.log
+          cat > src/analysis/ai.ts <<'EOF'
+          // Modulo AI disattivato nella prima versione (vedi extras/ai-tflite.ts.txt)
+          export type AiResult = { embedding: Float32Array; matches: { reason: string; text: string; prob: number; weight: number }[] };
+          export async function initAI(): Promise<boolean> { return false; }
+          export const aiReady = () => false;
+          export async function analyzeWithAI(_uri: string): Promise<AiResult | null> { return null; }
+          export function cosine(a: Float32Array, b: Float32Array): number { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; }
+          EOF
       - name: Genera progetto Android
         working-directory: ${{ env.APP_DIR }}
         run: npx expo prebuild --platform android --no-install 2>&1 | tee -a /tmp/build.log
-        shell: bash -o pipefail {0}
       - name: Compila APK
         working-directory: ${{ env.APP_DIR }}/android
         run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a 2>&1 | tee -a /tmp/build.log
-        shell: bash -o pipefail {0}
       - name: Mostra errore
         if: failure()
         run: |
-          {
-            echo "## Errore di compilazione"
-            echo '```'
-            if grep -q "What went wrong" /tmp/build.log; then
-              grep -A 25 "What went wrong" /tmp/build.log
-            else
-              grep -iE "error|failed" /tmp/build.log | tail -40
-            fi
-            echo '```'
-          } >> $GITHUB_STEP_SUMMARY
+          LOG=/tmp/build.log
+          if [ ! -f "$LOG" ]; then echo "::error::Fallito prima della compilazione: controlla che app.json sia nel repository"; exit 0; fi
+          WW=$(grep -A6 "What went wrong" "$LOG" | tr '\n' ' ' | cut -c1-900)
+          [ -n "$WW" ] && echo "::error title=Errore Gradle::$WW"
+          grep -E "error:|Error:|ERR!|FAILED|Could not|not found|Unresolved" "$LOG" | grep -v -i "warn" | head -8 | while IFS= read -r l; do echo "::error::$l"; done
+          tail -15 "$LOG" | tr '\n' ' ' | sed 's/^/::error title=Ultime righe::/'; echo
       - uses: actions/upload-artifact@v5
         if: success()
         with:
