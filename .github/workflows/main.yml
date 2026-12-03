@@ -6,23 +6,40 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Trova la cartella del progetto
         run: echo "APP_DIR=$(dirname $(find . -name app.json -not -path '*/node_modules/*' | head -1))" >> $GITHUB_ENV
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with: { node-version: 22 }
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: 17 }
       - name: Installa dipendenze
         working-directory: ${{ env.APP_DIR }}
-        run: npm install
+        run: npm install 2>&1 | tee /tmp/build.log
+        shell: bash -o pipefail {0}
       - name: Genera progetto Android
         working-directory: ${{ env.APP_DIR }}
-        run: npx expo prebuild --platform android --no-install
+        run: npx expo prebuild --platform android --no-install 2>&1 | tee -a /tmp/build.log
+        shell: bash -o pipefail {0}
       - name: Compila APK
         working-directory: ${{ env.APP_DIR }}/android
-        run: ./gradlew assembleRelease --no-daemon
-      - uses: actions/upload-artifact@v4
+        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a 2>&1 | tee -a /tmp/build.log
+        shell: bash -o pipefail {0}
+      - name: Mostra errore
+        if: failure()
+        run: |
+          {
+            echo "## Errore di compilazione"
+            echo '```'
+            if grep -q "What went wrong" /tmp/build.log; then
+              grep -A 25 "What went wrong" /tmp/build.log
+            else
+              grep -iE "error|failed" /tmp/build.log | tail -40
+            fi
+            echo '```'
+          } >> $GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v5
+        if: success()
         with:
           name: PulisciGalleria-apk
           path: ${{ env.APP_DIR }}/android/app/build/outputs/apk/release/app-release.apk
