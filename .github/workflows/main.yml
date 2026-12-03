@@ -12,6 +12,13 @@ jobs:
       - uses: actions/checkout@v5
       - name: Trova la cartella del progetto
         run: echo "APP_DIR=$(dirname "$(find . -name app.json -not -path '*/node_modules/*' | head -1)")" >> $GITHUB_ENV
+      - name: Rimetti i file nelle cartelle
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          mkdir -p src/analysis
+          for f in config.ts scanner.ts; do [ -f "$f" ] && mv "$f" src/; done
+          for f in ai.ts image.ts quality.ts; do [ -f "$f" ] && mv "$f" src/analysis/; done
+          ls -R src
       - uses: actions/setup-node@v5
         with: { node-version: 22 }
       - uses: actions/setup-java@v5
