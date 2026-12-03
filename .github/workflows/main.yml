@@ -23,6 +23,36 @@ jobs:
         with: { node-version: 22 }
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: 17 }
+      - name: Usa il mirror Google di Maven Central (evita l'errore 429)
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/mirror.gradle <<'EOF'
+          def MIRROR = 'https://maven-central.storage-download.googleapis.com/maven2/'
+          def addMirror = { repos ->
+            if (!repos.findByName('centralMirror')) {
+              repos.maven { name = 'centralMirror'; url = MIRROR }
+              def m = repos.findByName('centralMirror'); repos.remove(m); repos.add(0, m)
+            }
+          }
+          gradle.beforeSettings { s ->
+            s.pluginManagement.repositories.gradlePluginPortal()
+            s.pluginManagement.repositories.google()
+            s.pluginManagement.repositories.whenObjectAdded { addMirror(s.pluginManagement.repositories) }
+            addMirror(s.pluginManagement.repositories)
+            s.dependencyResolutionManagement.repositories.whenObjectAdded { addMirror(s.dependencyResolutionManagement.repositories) }
+          }
+          gradle.settingsEvaluated { s ->
+            addMirror(s.pluginManagement.repositories)
+            println "[mirror] ${s.rootDir.name}: " + s.pluginManagement.repositories*.name
+          }
+          gradle.beforeProject { p ->
+            addMirror(p.buildscript.repositories)
+            addMirror(p.repositories)
+            p.repositories.whenObjectAdded { addMirror(p.repositories) }
+            p.buildscript.repositories.whenObjectAdded { addMirror(p.buildscript.repositories) }
+          }
+          EOF
+          printf 'systemProp.org.gradle.internal.repository.max.retries=8\nsystemProp.org.gradle.internal.repository.initial.backoff=3000\n' >> ~/.gradle/gradle.properties
       - name: Installa dipendenze (senza modulo AI)
         working-directory: ${{ env.APP_DIR }}
         run: |
@@ -39,17 +69,23 @@ jobs:
       - name: Genera progetto Android
         working-directory: ${{ env.APP_DIR }}
         run: npx expo prebuild --platform android --no-install 2>&1 | tee -a /tmp/build.log
-      - name: Compila APK
+      - name: Compila APK (fino a 3 tentativi)
         working-directory: ${{ env.APP_DIR }}/android
-        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a 2>&1 | tee -a /tmp/build.log
+        run: |
+          for i in 1 2 3; do
+            echo "=== Tentativo $i ===" | tee -a /tmp/build.log
+            if ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a 2>&1 | tee -a /tmp/build.log; then exit 0; fi
+            [ $i -lt 3 ] && { echo "Attendo 90 secondi e riprovo..."; sleep 90; }
+          done
+          exit 1
       - name: Mostra errore
         if: failure()
         run: |
           LOG=/tmp/build.log
           if [ ! -f "$LOG" ]; then echo "::error::Fallito prima della compilazione: controlla che app.json sia nel repository"; exit 0; fi
-          WW=$(grep -A6 "What went wrong" "$LOG" | tr '\n' ' ' | cut -c1-900)
+          WW=$(grep -A6 "What went wrong" "$LOG" | tail -7 | tr '\n' ' ' | cut -c1-900)
           [ -n "$WW" ] && echo "::error title=Errore Gradle::$WW"
-          grep -E "error:|Error:|ERR!|FAILED|Could not|not found|Unresolved" "$LOG" | grep -v -i "warn" | head -8 | while IFS= read -r l; do echo "::error::$l"; done
+          grep -E "error:|Error:|ERR!|FAILED|Could not|not found|Unresolved" "$LOG" | grep -v -i "warn" | tail -8 | while IFS= read -r l; do echo "::error::$l"; done
           tail -15 "$LOG" | tr '\n' ' ' | sed 's/^/::error title=Ultime righe::/'; echo
       - uses: actions/upload-artifact@v5
         if: success()
